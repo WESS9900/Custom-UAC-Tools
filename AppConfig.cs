@@ -6,9 +6,11 @@ namespace CUT
 {
     internal static class AppPaths
     {
-        public const string AppVersion = "1.0";
+        public const string AppVersion = "1.1"; //APP版本
         public const string AuthorName = "wess_99";
         public const string GitHubUrl = "https://github.com/WESS9900/Custom-UAC-Tools";
+        public const string ReleasesUrl = "https://github.com/WESS9900/Custom-UAC-Tools/releases";
+        public const string ReleasesApiUrl = "https://api.github.com/repos/WESS9900/Custom-UAC-Tools/releases?per_page=10";
         public const string YouTubeUrl = "https://www.youtube.com/@wess_9034";
 
         public static readonly string WorkDir = ResolveWorkDir();
@@ -35,6 +37,7 @@ namespace CUT
     {
         public static bool RoundedButtons { get; set; }
         public static bool HideWorkDir { get; set; }
+        public static bool AutoCheckUpdate { get; set; } = true;
         public static string Language { get; set; } = Lang.DefaultCode;
         public static AppThemeMode Theme { get; set; } = AppThemeMode.System;
 
@@ -42,6 +45,7 @@ namespace CUT
         {
             RoundedButtons = defaultRounded;
             HideWorkDir = false;
+            AutoCheckUpdate = true;
             Language = Lang.DefaultCode;
             Theme = AppThemeMode.System;
 
@@ -65,6 +69,10 @@ namespace CUT
                     else if (string.Equals(key, "HideWorkDir", StringComparison.OrdinalIgnoreCase))
                     {
                         HideWorkDir = (val == "1" || string.Equals(val, "true", StringComparison.OrdinalIgnoreCase));
+                    }
+                    else if (string.Equals(key, "AutoCheckUpdate", StringComparison.OrdinalIgnoreCase))
+                    {
+                        AutoCheckUpdate = (val == "1" || string.Equals(val, "true", StringComparison.OrdinalIgnoreCase));
                     }
                     else if (string.Equals(key, "Language", StringComparison.OrdinalIgnoreCase) && val.Length > 0)
                     {
@@ -93,6 +101,7 @@ namespace CUT
                 sb.AppendLine("# CUT Settings");
                 sb.AppendLine("RoundedButtons=" + (RoundedButtons ? "1" : "0"));
                 sb.AppendLine("HideWorkDir=" + (HideWorkDir ? "1" : "0"));
+                sb.AppendLine("AutoCheckUpdate=" + (AutoCheckUpdate ? "1" : "0"));
                 sb.AppendLine("Language=" + (string.IsNullOrEmpty(Language) ? Lang.DefaultCode : Language));
                 sb.AppendLine("Theme=" + Theme.ToString());
                 File.WriteAllText(AppPaths.SettingsFile, sb.ToString(), new UTF8Encoding(false));

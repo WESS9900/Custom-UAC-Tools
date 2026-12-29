@@ -68,6 +68,7 @@
     <Compile Include="PeResourceHelper.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
     <Compile Include="ThemeHelper.cs" />
+    <Compile Include="UpdateHelper.cs" />
     <Compile Include="WorkspaceHelper.cs" />
     <EmbeddedResource Include="Properties\Resources.resx">
       <Generator>ResXFileCodeGenerator</Generator>

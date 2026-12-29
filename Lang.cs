@@ -293,7 +293,29 @@ namespace CUT
                 { "log.cleanAllCopyDone", "[一鍵清理] 副本：已刪除 {0} 個（失敗 {1} 個，核心檔已保留）。" },
                 { "log.iconLoaded", "已載入圖示來源：{0}" },
                 { "log.exportLangErr", "[錯誤] 匯出語言範本失敗：{0}" },
-                { "log.psLaunchFail", "無法啟動提升權限的 PowerShell。" }
+                { "log.psLaunchFail", "無法啟動提升權限的 PowerShell。" },
+
+                //版本更新
+                { "menu.manage.autoCheckUpdate", "啟動時自動檢查更新" },
+                { "menu.about.checkUpdate", "檢查更新(&U)..." },
+                { "upd.title", "檢查更新" },
+                { "upd.checking", "正在連線 GitHub 檢查最新版本..." },
+                { "upd.available", "發現新版本：{0}" },
+                { "upd.upToDate", "目前已是最新版本！" },
+                { "upd.noRelease", "GitHub 上目前尚未發布任何版本。" },
+                { "upd.failed", "檢查更新失敗：{0}" },
+                { "upd.verLine", "目前版本：v{0}   |   最新版本：{1}" },
+                { "upd.preTag", "（預覽版 Pre-release）" },
+                { "upd.published", "發布時間：{0}" },
+                { "upd.notes", "更新說明：" },
+                { "upd.noNotes", "（此版本未填寫更新說明）" },
+                { "upd.btnOpenPage", "前往 Releases 頁面" },
+                { "upd.btnDownloadExe", "下載 {0}" },
+                { "log.autoUpdateChanged", "啟動時自動檢查更新已切換為：{0}" },
+                { "log.updChecking", "正在檢查更新..." },
+                { "log.updFound", "發現新版本：{0}（目前 v{1}）" },
+                { "log.updLatest", "目前版本 v{0} 已是最新。" },
+                { "log.updErr", "[警告] 檢查更新失敗：{0}" },
             };
         }
 
@@ -567,7 +589,29 @@ namespace CUT
                 { "log.cleanAllCopyDone", "[Clean All] Copies: deleted {0} ({1} failed; core files kept)." },
                 { "log.iconLoaded", "Loaded icon source: {0}" },
                 { "log.exportLangErr", "[Error] Failed to export language template: {0}" },
-                { "log.psLaunchFail", "Failed to launch elevated PowerShell." }
+                { "log.psLaunchFail", "Failed to launch elevated PowerShell." },
+
+                //version update
+                { "menu.manage.autoCheckUpdate", "Check Updates on Startup" },
+                { "menu.about.checkUpdate", "Check for Updates(&U)..." },
+                { "upd.title", "Check for Updates" },
+                { "upd.checking", "Checking GitHub for updates..." },
+                { "upd.available", "New version available: {0}" },
+                { "upd.upToDate", "You are up to date!" },
+                { "upd.noRelease", "No releases have been published on GitHub yet." },
+                { "upd.failed", "Update check failed: {0}" },
+                { "upd.verLine", "Current: v{0}   |   Latest: {1}" },
+                { "upd.preTag", " (Pre-release)" },
+                { "upd.published", "Published: {0}" },
+                { "upd.notes", "Release Notes:" },
+                { "upd.noNotes", "(No release notes provided)" },
+                { "upd.btnOpenPage", "Open Releases Page" },
+                { "upd.btnDownloadExe", "Download {0}" },
+                { "log.autoUpdateChanged", "Check updates on startup set to: {0}" },
+                { "log.updChecking", "Checking for updates..." },
+                { "log.updFound", "New version available: {0} (current v{1})" },
+                { "log.updLatest", "Current version v{0} is up to date." },
+                { "log.updErr", "[Warning] Update check failed: {0}" },
             };
         }
 

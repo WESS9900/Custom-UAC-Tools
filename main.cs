@@ -24,6 +24,7 @@ namespace CUT
             OsInfo os = OsDetector.Detect();
             AppSettings.Load(os.IsWindows11);
             Lang.Init(AppSettings.Language);
+            ThemeHelper.ApplyAppDarkPreference(ThemeHelper.ResolveIsDark(AppSettings.Theme));
 
             if (!os.IsSupported)
             {
@@ -49,15 +50,17 @@ namespace CUT
         private bool _useRoundedButtons;
         private AppThemeMode _themeMode;
         private bool _isDark;
+        private volatile bool _isBusy = false;
+        private volatile bool _isCheckingUpdate = false;
 
         // 頂部選單
         private MenuStrip menuStrip;
         private ToolStripMenuItem miFile, miFileImport, miFileOpenWork, miFileOpenCert, miFileExit;
-        private ToolStripMenuItem miManage, miManageCreate, miManageLaunchLatest, miManageRefresh, miToggleRounded, miToggleHidden, miManageHideCore;
+        private ToolStripMenuItem miManage, miManageCreate, miManageLaunchLatest, miManageRefresh, miToggleRounded, miToggleAutoUpdate, miToggleHidden, miManageHideCore;
         private ToolStripMenuItem miClean, miCleanCopies, miCleanNameCert, miCleanAllCerts, miCleanAll;
         private ToolStripMenuItem miLang;
         private ToolStripMenuItem miTheme, miThemeSystem, miThemeLight, miThemeDark;
-        private ToolStripMenuItem miAbout, miAboutSoftware, miAboutSystem;
+        private ToolStripMenuItem miAbout, miAboutCheckUpdate, miAboutSoftware, miAboutSystem;
 
         // 清單右鍵選單
         private ContextMenuStrip cmsCopies;
@@ -73,30 +76,29 @@ namespace CUT
         private ToolStripStatusLabel lblStatusCopies;
 
         // 分頁
-        private TabControl tabControl;
+        private ThemedTabControl tabControl;
         private TabPage tabBuild, tabManage, tabLog;
 
         // Tab 1: 建立簽章
         private Label lblTemplateState, lblNextCopy, lblSecAppear, lblDesc, lblIcon, lblIconHint, lblSecCert, lblCertName, lblCertPwd;
         private FlatRoundedButton btnImportTemplate, btnBrowseIcon, btnClearIcon;
-        private TextBox txtDesc, txtIcon, txtCertName, txtCertPwd;
-        private PictureBox picPreview;
-        private CheckBox chkShowPwd, chkLaunchAfter, chkTimestamp;
+        private ThemedTextBox txtDesc, txtIcon, txtCertName, txtCertPwd;
+        private ThemedPictureBox picPreview;
+        private ThemedCheckBox chkShowPwd, chkLaunchAfter, chkTimestamp;
 
         // Tab 2: 副本與憑證
         private Label lblCopiesTitle, lblCertsTitle;
-        private ListView lvCopies, lvCerts;
+        private ThemedListView lvCopies, lvCerts;
         private FlatRoundedButton btnRunCopy, btnDeleteCopy, btnClearCopies, btnRefreshAll;
         private FlatRoundedButton btnDeleteCert, btnRemoveByName, btnClearCerts;
 
         // Tab 3: 執行記錄
-        private TextBox txtLog;
+        private ThemedTextBox txtLog;
         private FlatRoundedButton btnCopyLog, btnClearLog;
 
         // 底部操作按鈕
         private FlatRoundedButton btnCreate, btnLaunchLatest, btnCleanAll;
 
-        private volatile bool _isBusy = false;
         private Icon _mainIcon;
         private Icon _subIcon;
 
@@ -138,28 +140,35 @@ namespace CUT
             Lang.LoadLanguage(AppSettings.Language);
             InitializeUI();
             ApplyLanguage();
-            ApplyRoundedButtonStyle(_useRoundedButtons);
-            ApplyTheme();
+            ApplyCurrentTheme();
             RefreshWorkspaceViews();
             WriteStartupLog();
 
-            SystemEvents.UserPreferenceChanged += SystemEvents_UserPreferenceChanged;
+            SystemEvents.UserPreferenceChanged += OnSystemPreferenceChanged;
+            this.Shown += (s, e) =>
+            {
+                if (AppSettings.AutoCheckUpdate) CheckForUpdatesAsync(true);
+            };
         }
 
-        private void SystemEvents_UserPreferenceChanged(object sender, UserPreferenceChangedEventArgs e)
+        protected override void OnHandleCreated(EventArgs e)
         {
-            if (_themeMode != AppThemeMode.System || this.IsDisposed) return;
-            if (e.Category == UserPreferenceCategory.General || e.Category == UserPreferenceCategory.Color)
+            base.OnHandleCreated(e);
+            ThemeHelper.ApplyDarkTitleBar(this.Handle, _isDark);
+        }
+
+        private void OnSystemPreferenceChanged(object sender, UserPreferenceChangedEventArgs e)
+        {
+            if (_themeMode != AppThemeMode.System || this.IsDisposed || !this.IsHandleCreated) return;
+            this.BeginInvoke(new Action(() =>
             {
-                if (this.InvokeRequired)
+                bool nowDark = ThemeHelper.ResolveIsDark(_themeMode);
+                if (nowDark != _isDark)
                 {
-                    if (this.IsHandleCreated) this.BeginInvoke(new Action(ApplyTheme));
+                    _isDark = nowDark;
+                    ApplyCurrentTheme();
                 }
-                else
-                {
-                    ApplyTheme();
-                }
-            }
+            }));
         }
 
         private void InitializeUI()
@@ -174,7 +183,6 @@ namespace CUT
             this.AutoScaleMode = AutoScaleMode.None;
             this.ClientSize = new Size(584, 492);
             this.MinimumSize = this.Size;
-            this.BackColor = Color.FromArgb(245, 246, 248);
             this.Font = new Font("Microsoft JhengHei UI", 9.5F, FontStyle.Regular, GraphicsUnit.Point);
             this.AllowDrop = true;
             this.DragEnter += MainForm_DragEnter;
@@ -184,7 +192,6 @@ namespace CUT
             menuStrip = new MenuStrip
             {
                 Font = this.Font,
-                BackColor = Color.White,
                 Padding = new Padding(6, 2, 0, 2)
             };
 
@@ -205,6 +212,7 @@ namespace CUT
             miManageLaunchLatest = new ToolStripMenuItem("", null, (s, e) => LaunchLatestCopy());
             miManageRefresh = new ToolStripMenuItem("", null, (s, e) => { RefreshWorkspaceViews(); AppendLog(Lang.T("log.refreshed")); });
             miToggleRounded = new ToolStripMenuItem("", null, (s, e) => ToggleRoundedButtons());
+            miToggleAutoUpdate = new ToolStripMenuItem("", null, (s, e) => ToggleAutoCheckUpdate());
             miToggleHidden = new ToolStripMenuItem("", null, (s, e) => ToggleWorkDirHidden());
             miManageHideCore = new ToolStripMenuItem("", null, (s, e) =>
             {
@@ -214,14 +222,14 @@ namespace CUT
             miManage.DropDownItems.AddRange(new ToolStripItem[]
             {
                 miManageCreate, miManageLaunchLatest, miManageRefresh, new ToolStripSeparator(),
-                miToggleRounded, miToggleHidden, miManageHideCore
+                miToggleRounded, miToggleAutoUpdate, miToggleHidden, miManageHideCore
             });
 
             miClean = new ToolStripMenuItem();
             miCleanCopies = new ToolStripMenuItem("", null, (s, e) => ClearAllCopiesInteractive());
             miCleanNameCert = new ToolStripMenuItem("", null, (s, e) => RemoveCurrentNameCertInteractive());
             miCleanAllCerts = new ToolStripMenuItem("", null, (s, e) => ClearAllCertsInteractive());
-            miCleanAll = new ToolStripMenuItem("", null, (s, e) => CleanAllInteractive());
+            miCleanAll = new ToolStripMenuItem("", null, (s, e) => CleanAllInteractive()) { Tag = "danger" };
             miClean.DropDownItems.AddRange(new ToolStripItem[]
             {
                 miCleanCopies, miCleanNameCert, miCleanAllCerts, new ToolStripSeparator(), miCleanAll
@@ -237,9 +245,10 @@ namespace CUT
             miTheme.DropDownItems.AddRange(new ToolStripItem[] { miThemeSystem, miThemeLight, miThemeDark });
 
             miAbout = new ToolStripMenuItem();
+            miAboutCheckUpdate = new ToolStripMenuItem("", null, (s, e) => CheckForUpdatesAsync(false));
             miAboutSoftware = new ToolStripMenuItem("", null, (s, e) => ShowAboutSoftwareDialog());
             miAboutSystem = new ToolStripMenuItem("", null, (s, e) => ShowAboutSystemDialog());
-            miAbout.DropDownItems.AddRange(new ToolStripItem[] { miAboutSoftware, miAboutSystem });
+            miAbout.DropDownItems.AddRange(new ToolStripItem[] { miAboutCheckUpdate, new ToolStripSeparator(), miAboutSoftware, miAboutSystem });
 
             menuStrip.Items.AddRange(new ToolStripItem[] { miFile, miManage, miClean, miLang, miTheme, miAbout });
             this.MainMenuStrip = menuStrip;
@@ -247,7 +256,6 @@ namespace CUT
             // ---------------- 2. 底部狀態列 ----------------
             statusStrip = new StatusStrip
             {
-                BackColor = Color.White,
                 Font = new Font("Microsoft JhengHei UI", 8.75F)
             };
 
@@ -260,34 +268,28 @@ namespace CUT
             lblStatusMsg.MouseEnter += (s, e) => statusStrip.Cursor = NativeCursors.Hand;
             lblStatusMsg.MouseLeave += (s, e) => statusStrip.Cursor = Cursors.Default;
 
-            lblStatusOs = new ToolStripStatusLabel(_osInfo.ShortLabel)
-            {
-                BorderSides = ToolStripStatusLabelBorderSides.Left
-            };
+            ToolStripSeparator sepStatus1 = new ToolStripSeparator { Margin = new Padding(4, 2, 4, 2) };
+            lblStatusOs = new ToolStripStatusLabel(_osInfo.ShortLabel);
+            ToolStripSeparator sepStatus2 = new ToolStripSeparator { Margin = new Padding(4, 2, 4, 2) };
+            lblStatusCopies = new ToolStripStatusLabel();
 
-            lblStatusCopies = new ToolStripStatusLabel
-            {
-                BorderSides = ToolStripStatusLabelBorderSides.Left
-            };
+            statusStrip.Items.AddRange(new ToolStripItem[] { lblStatusMsg, sepStatus1, lblStatusOs, sepStatus2, lblStatusCopies });
 
-            statusStrip.Items.AddRange(new ToolStripItem[] { lblStatusMsg, lblStatusOs, lblStatusCopies });
-
-            // ---------------- 3. 主內容區（支援自由縮放） ----------------
+            // ---------------- 3. 主內容區 ----------------
             Panel pnlBody = new Panel
             {
                 Dock = DockStyle.Fill,
-                BackColor = Color.FromArgb(245, 246, 248),
-                Tag = "body"
+                Tag = "windowBg"
             };
 
             Panel pnlTabWrap = new Panel
             {
                 Dock = DockStyle.Fill,
                 Padding = new Padding(12, 10, 12, 6),
-                Tag = "body"
+                Tag = "windowBg"
             };
 
-            tabControl = new TabControl
+            tabControl = new ThemedTabControl
             {
                 Dock = DockStyle.Fill,
                 Padding = new Point(14, 4)
@@ -296,17 +298,14 @@ namespace CUT
             // ==== Tab 1: 建立簽章 ====
             tabBuild = new TabPage
             {
-                BackColor = Color.White,
                 Size = new Size(552, 344),
                 AutoScroll = true
             };
 
-            Panel pnlBanner = new Panel
+            ThemedBorderPanel pnlBanner = new ThemedBorderPanel
             {
                 Location = new Point(12, 10),
                 Size = new Size(528, 48),
-                BackColor = Color.FromArgb(246, 248, 250),
-                BorderStyle = BorderStyle.FixedSingle,
                 Tag = "banner",
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
             };
@@ -317,7 +316,7 @@ namespace CUT
                 Size = new Size(402, 20),
                 Font = new Font("Microsoft JhengHei UI", 9F, FontStyle.Bold),
                 UseMnemonic = false,
-                Tag = "status",
+                Tag = "success",
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
             };
 
@@ -325,7 +324,6 @@ namespace CUT
             {
                 Location = new Point(10, 25),
                 Size = new Size(402, 18),
-                ForeColor = Color.DimGray,
                 Font = new Font("Microsoft JhengHei UI", 8.5F),
                 UseMnemonic = false,
                 Tag = "muted",
@@ -343,7 +341,7 @@ namespace CUT
             divAppear.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
 
             lblDesc = new Label { Location = new Point(12, 105), Size = new Size(120, 22), TextAlign = ContentAlignment.MiddleLeft };
-            txtDesc = new TextBox
+            txtDesc = new ThemedTextBox
             {
                 Text = "wess Test App",
                 Location = new Point(136, 103),
@@ -352,7 +350,7 @@ namespace CUT
             };
 
             lblIcon = new Label { Location = new Point(12, 139), Size = new Size(120, 22), TextAlign = ContentAlignment.MiddleLeft };
-            txtIcon = new TextBox
+            txtIcon = new ThemedTextBox
             {
                 Location = new Point(136, 137),
                 Size = new Size(162, 25),
@@ -370,22 +368,18 @@ namespace CUT
 
             lblIconHint = new Label
             {
-                ForeColor = Color.Gray,
+                Tag = "muted",
                 Font = new Font("Microsoft JhengHei UI", 8.25F),
                 Location = new Point(136, 166),
                 Size = new Size(308, 18),
                 UseMnemonic = false,
-                Tag = "muted",
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
             };
 
-            picPreview = new PictureBox
+            picPreview = new ThemedPictureBox
             {
                 Location = new Point(452, 103),
                 Size = new Size(88, 80),
-                BorderStyle = BorderStyle.FixedSingle,
-                BackColor = Color.FromArgb(250, 250, 250),
-                SizeMode = PictureBoxSizeMode.Zoom,
                 Anchor = AnchorStyles.Top | AnchorStyles.Right
             };
 
@@ -395,7 +389,7 @@ namespace CUT
             divCert.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
 
             lblCertName = new Label { Location = new Point(12, 230), Size = new Size(120, 22), TextAlign = ContentAlignment.MiddleLeft };
-            txtCertName = new TextBox
+            txtCertName = new ThemedTextBox
             {
                 Text = "wess99",
                 Location = new Point(136, 228),
@@ -404,7 +398,7 @@ namespace CUT
             };
 
             lblCertPwd = new Label { Location = new Point(12, 264), Size = new Size(120, 22), TextAlign = ContentAlignment.MiddleLeft };
-            txtCertPwd = new TextBox
+            txtCertPwd = new ThemedTextBox
             {
                 Text = "676767",
                 PasswordChar = '●',
@@ -413,7 +407,7 @@ namespace CUT
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
             };
 
-            chkShowPwd = new CheckBox
+            chkShowPwd = new ThemedCheckBox
             {
                 Location = new Point(444, 264),
                 Size = new Size(96, 22),
@@ -421,8 +415,8 @@ namespace CUT
             };
             chkShowPwd.CheckedChanged += (s, e) => txtCertPwd.PasswordChar = chkShowPwd.Checked ? '\0' : '●';
 
-            chkLaunchAfter = new CheckBox { Location = new Point(136, 295), Size = new Size(194, 22) };
-            chkTimestamp = new CheckBox { Checked = false, Location = new Point(334, 295), Size = new Size(196, 22) };
+            chkLaunchAfter = new ThemedCheckBox { Location = new Point(136, 295), Size = new Size(194, 22) };
+            chkTimestamp = new ThemedCheckBox { Checked = false, Location = new Point(334, 295), Size = new Size(196, 22) };
 
             tabBuild.Controls.AddRange(new Control[]
             {
@@ -431,18 +425,14 @@ namespace CUT
                 lblSecCert, divCert, lblCertName, txtCertName, lblCertPwd, txtCertPwd, chkShowPwd, chkLaunchAfter, chkTimestamp
             });
 
-            // ==== Tab 2: 副本與憑證（含右鍵選單） ====
-            tabManage = new TabPage { BackColor = Color.White, Padding = new Padding(10) };
+            // ==== Tab 2: 副本與憑證 ====
+            tabManage = new TabPage { Padding = new Padding(10) };
 
             cmsCopies = new ContextMenuStrip { Font = this.Font };
             miCtxCopyRun = new ToolStripMenuItem("", null, (s, e) => RunSelectedCopy());
             miCtxCopyEdit = new ToolStripMenuItem("", null, (s, e) => EditSelectedCopyInteractive());
             miCtxCopyOpenLoc = new ToolStripMenuItem("", null, (s, e) => OpenSelectedCopyLocation());
-            miCtxCopyDelete = new ToolStripMenuItem("", null, (s, e) => DeleteSelectedCopyInteractive())
-            {
-                ForeColor = Color.Firebrick,
-                Tag = "danger"
-            };
+            miCtxCopyDelete = new ToolStripMenuItem("", null, (s, e) => DeleteSelectedCopyInteractive()) { Tag = "danger" };
             cmsCopies.Items.AddRange(new ToolStripItem[]
             {
                 miCtxCopyRun, miCtxCopyEdit, miCtxCopyOpenLoc, new ToolStripSeparator(), miCtxCopyDelete
@@ -457,11 +447,7 @@ namespace CUT
             miCtxCertUse = new ToolStripMenuItem("", null, (s, e) => ApplySelectedCertToPublisher());
             miCtxCertCopyThumb = new ToolStripMenuItem("", null, (s, e) => CopySelectedCertThumbprint());
             miCtxCertOpenLoc = new ToolStripMenuItem("", null, (s, e) => OpenSelectedCertLocation());
-            miCtxCertRemove = new ToolStripMenuItem("", null, (s, e) => RemoveSelectedCertInteractive())
-            {
-                ForeColor = Color.Firebrick,
-                Tag = "danger"
-            };
+            miCtxCertRemove = new ToolStripMenuItem("", null, (s, e) => RemoveSelectedCertInteractive()) { Tag = "danger" };
             cmsCerts.Items.AddRange(new ToolStripItem[]
             {
                 miCtxCertView, miCtxCertUse, miCtxCertCopyThumb, miCtxCertOpenLoc, new ToolStripSeparator(), miCtxCertRemove
@@ -481,19 +467,14 @@ namespace CUT
             tlpManage.RowStyles.Add(new RowStyle(SizeType.Percent, 54F));
             tlpManage.RowStyles.Add(new RowStyle(SizeType.Percent, 46F));
 
-            // 上半部：測試副本
             Panel pnlCopies = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0, 0, 0, 6) };
             lblCopiesTitle = CreateSectionHeader(0, 0);
             lblCopiesTitle.Dock = DockStyle.Top;
             lblCopiesTitle.Height = 24;
 
-            lvCopies = new ListView
+            lvCopies = new ThemedListView
             {
                 Dock = DockStyle.Fill,
-                View = View.Details,
-                FullRowSelect = true,
-                GridLines = true,
-                MultiSelect = false,
                 ContextMenuStrip = cmsCopies
             };
             lvCopies.Columns.Add("", 94);
@@ -521,19 +502,14 @@ namespace CUT
             pnlCopies.Controls.Add(pnlCopiesBtns);
             pnlCopies.Controls.Add(lblCopiesTitle);
 
-            // 下半部：憑證清單
             Panel pnlCerts = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0, 4, 0, 0) };
             lblCertsTitle = CreateSectionHeader(0, 0);
             lblCertsTitle.Dock = DockStyle.Top;
             lblCertsTitle.Height = 24;
 
-            lvCerts = new ListView
+            lvCerts = new ThemedListView
             {
                 Dock = DockStyle.Fill,
-                View = View.Details,
-                FullRowSelect = true,
-                GridLines = true,
-                MultiSelect = false,
                 ContextMenuStrip = cmsCerts
             };
             lvCerts.Columns.Add("", 148);
@@ -561,16 +537,15 @@ namespace CUT
             tabManage.Controls.Add(tlpManage);
 
             // ==== Tab 3: 執行記錄 ====
-            tabLog = new TabPage { BackColor = Color.White, Padding = new Padding(12) };
+            tabLog = new TabPage { Padding = new Padding(12) };
 
-            txtLog = new TextBox
+            txtLog = new ThemedTextBox
             {
                 Dock = DockStyle.Fill,
                 Multiline = true,
                 ReadOnly = true,
                 ScrollBars = ScrollBars.Vertical,
-                BackColor = Color.FromArgb(250, 250, 250),
-                BorderStyle = BorderStyle.FixedSingle,
+                Tag = "readonlyBox",
                 Font = new Font("Consolas", 9F)
             };
 
@@ -607,7 +582,7 @@ namespace CUT
                 Dock = DockStyle.Bottom,
                 Height = 56,
                 Padding = new Padding(12, 4, 12, 12),
-                Tag = "body"
+                Tag = "windowBg"
             };
 
             TableLayoutPanel tlpBottom = new TableLayoutPanel
@@ -650,20 +625,17 @@ namespace CUT
             this.Controls.Add(menuStrip);
         }
 
-        private enum ButtonTheme { White, Primary, Danger }
-
         private FlatRoundedButton CreateButton(string text, int x, int y, int w, int h, ButtonTheme theme)
         {
-            string tag = theme == ButtonTheme.Primary ? "primary" : (theme == ButtonTheme.Danger ? "danger" : "white");
             FlatRoundedButton btn = new FlatRoundedButton
             {
                 Text = text,
                 Location = new Point(x, y),
                 Size = new Size(w, h),
                 Rounded = _useRoundedButtons,
-                CornerRadius = 6,
-                Tag = tag
+                CornerRadius = 6
             };
+            ThemeHelper.ApplyButtonPalette(btn, theme, _isDark);
             return btn;
         }
 
@@ -673,10 +645,9 @@ namespace CUT
             {
                 Location = new Point(x, y),
                 Size = new Size(520, 20),
-                ForeColor = Color.FromArgb(0, 95, 175),
                 Font = new Font("Microsoft JhengHei UI", 9.25F, FontStyle.Bold),
                 UseMnemonic = false,
-                Tag = "accent"
+                Tag = "section"
             };
         }
 
@@ -686,8 +657,214 @@ namespace CUT
             {
                 Location = new Point(x, y),
                 Size = new Size(width, 1),
-                BackColor = Color.FromArgb(228, 232, 238)
+                Tag = "divider"
             };
+        }
+
+        // -------------------- 檢查更新 --------------------
+
+        private void ToggleAutoCheckUpdate()
+        {
+            AppSettings.AutoCheckUpdate = !AppSettings.AutoCheckUpdate;
+            AppSettings.Save();
+            miToggleAutoUpdate.Checked = AppSettings.AutoCheckUpdate;
+            AppendLog(Lang.F("log.autoUpdateChanged", AppSettings.AutoCheckUpdate ? Lang.T("sys.on") : Lang.T("sys.off")));
+        }
+
+        private void CheckForUpdatesAsync(bool silent)
+        {
+            if (_isCheckingUpdate) return;
+            _isCheckingUpdate = true;
+
+            if (!silent)
+            {
+                AppendLog(Lang.T("log.updChecking"));
+                lblStatusMsg.Text = Lang.T("upd.checking");
+            }
+
+            Thread t = new Thread(() =>
+            {
+                UpdateCheckResult res = UpdateHelper.CheckForUpdate(AppPaths.AppVersion);
+                _isCheckingUpdate = false;
+
+                if (this.IsDisposed || !this.IsHandleCreated) return;
+                this.BeginInvoke(new Action(() =>
+                {
+                    if (!res.Success)
+                    {
+                        AppendLog(Lang.F("log.updErr", res.ErrorMessage));
+                        if (!silent) ShowUpdateDialog(res);
+                        return;
+                    }
+
+                    if (res.HasUpdate && res.Latest != null)
+                    {
+                        AppendLog(Lang.F("log.updFound", res.Latest.TagName, res.CurrentVersion));
+                        ShowUpdateDialog(res);
+                    }
+                    else
+                    {
+                        if (!silent)
+                        {
+                            AppendLog(Lang.F("log.updLatest", res.CurrentVersion));
+                            ShowUpdateDialog(res);
+                        }
+                    }
+                }));
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        private void ShowUpdateDialog(UpdateCheckResult res)
+        {
+            using (Form dlg = new Form())
+            {
+                dlg.Tag = "surface";
+                dlg.Text = Lang.T("upd.title");
+                dlg.FormBorderStyle = FormBorderStyle.FixedSingle;
+                dlg.ShowIcon = true;
+                if (_subIcon != null) dlg.Icon = _subIcon;
+                dlg.MaximizeBox = false;
+                dlg.MinimizeBox = false;
+                dlg.StartPosition = FormStartPosition.CenterParent;
+                dlg.Font = this.Font;
+
+                const int w = 440;
+
+                string headerText;
+                string headerTag;
+                if (!res.Success)
+                {
+                    headerText = Lang.F("upd.failed", res.ErrorMessage);
+                    headerTag = "danger";
+                }
+                else if (res.Latest == null)
+                {
+                    headerText = Lang.T("upd.noRelease");
+                    headerTag = "muted";
+                }
+                else if (res.HasUpdate)
+                {
+                    headerText = Lang.F("upd.available", res.Latest.TagName) + (res.Latest.IsPreRelease ? Lang.T("upd.preTag") : "");
+                    headerTag = "title";
+                }
+                else
+                {
+                    headerText = Lang.T("upd.upToDate");
+                    headerTag = "success";
+                }
+
+                Label lblHead = new Label
+                {
+                    Text = headerText,
+                    Font = new Font("Microsoft JhengHei UI", 11.5F, FontStyle.Bold),
+                    Tag = headerTag,
+                    Location = new Point(20, 16),
+                    AutoSize = true,
+                    UseMnemonic = false,
+                    MaximumSize = new Size(w, 0)
+                };
+                dlg.Controls.Add(lblHead);
+                dlg.PerformLayout();
+
+                int curY = lblHead.Bottom + 8;
+
+                if (res.Success && res.Latest != null)
+                {
+                    Label lblVer = new Label
+                    {
+                        Text = Lang.F("upd.verLine", res.CurrentVersion, res.Latest.TagName),
+                        Location = new Point(20, curY),
+                        AutoSize = true,
+                        UseMnemonic = false
+                    };
+                    dlg.Controls.Add(lblVer);
+                    dlg.PerformLayout();
+                    curY = lblVer.Bottom + 4;
+
+                    if (!string.IsNullOrEmpty(res.Latest.PublishedAt))
+                    {
+                        Label lblDate = new Label
+                        {
+                            Text = Lang.F("upd.published", res.Latest.PublishedAt),
+                            Tag = "muted",
+                            Location = new Point(20, curY),
+                            AutoSize = true
+                        };
+                        dlg.Controls.Add(lblDate);
+                        dlg.PerformLayout();
+                        curY = lblDate.Bottom + 10;
+                    }
+
+                    Panel div = CreateDivider(20, curY, w);
+                    dlg.Controls.Add(div);
+                    curY = div.Bottom + 10;
+
+                    Label lblNotesTitle = new Label
+                    {
+                        Text = Lang.T("upd.notes"),
+                        Tag = "section",
+                        Font = new Font("Microsoft JhengHei UI", 9.25F, FontStyle.Bold),
+                        Location = new Point(20, curY),
+                        AutoSize = true
+                    };
+                    dlg.Controls.Add(lblNotesTitle);
+                    dlg.PerformLayout();
+                    curY = lblNotesTitle.Bottom + 6;
+
+                    string notesText = string.IsNullOrWhiteSpace(res.Latest.Body)
+                        ? Lang.T("upd.noNotes")
+                        : res.Latest.Body.Replace("\r\n", "\n").Replace("\n", "\r\n");
+
+                    ThemedTextBox txtNotes = new ThemedTextBox
+                    {
+                        Multiline = true,
+                        ReadOnly = true,
+                        ScrollBars = ScrollBars.Vertical,
+                        Tag = "readonlyBox",
+                        Location = new Point(20, curY),
+                        Size = new Size(w, 168),
+                        Text = notesText,
+                        SelectionStart = 0,
+                        SelectionLength = 0
+                    };
+                    dlg.Controls.Add(txtNotes);
+                    curY = txtNotes.Bottom + 14;
+                }
+                else
+                {
+                    curY += 8;
+                }
+
+                int rightX = 20 + w;
+                FlatRoundedButton btnClose = CreateButton(Lang.T("btn.close"), rightX - 84, curY, 84, 32, ButtonTheme.White);
+                btnClose.DialogResult = DialogResult.OK;
+                dlg.Controls.Add(btnClose);
+
+                string pageUrl = (res.Latest != null && !string.IsNullOrEmpty(res.Latest.HtmlUrl))
+                    ? res.Latest.HtmlUrl
+                    : AppPaths.ReleasesUrl;
+
+                FlatRoundedButton btnOpen = CreateButton(Lang.T("upd.btnOpenPage"), 20, curY, 152, 32,
+                    res.HasUpdate && string.IsNullOrEmpty(res.Latest?.ExeDownloadUrl) ? ButtonTheme.Primary : ButtonTheme.White);
+                btnOpen.Click += (s, e) => OpenUrl(pageUrl, dlg);
+                dlg.Controls.Add(btnOpen);
+
+                if (res.HasUpdate && res.Latest != null && !string.IsNullOrEmpty(res.Latest.ExeDownloadUrl))
+                {
+                    string dlText = Lang.F("upd.btnDownloadExe", res.Latest.ExeAssetName);
+                    FlatRoundedButton btnDl = CreateButton(dlText, btnOpen.Right + 8, curY, (btnClose.Left - 8) - (btnOpen.Right + 8), 32, ButtonTheme.Primary);
+                    btnDl.Click += (s, e) => OpenUrl(res.Latest.ExeDownloadUrl, dlg);
+                    dlg.Controls.Add(btnDl);
+                }
+
+                dlg.ClientSize = new Size(480, btnClose.Bottom + 16);
+                dlg.AcceptButton = btnClose;
+                dlg.Shown += (s, e) => ThemeHelper.ApplyTheme(dlg, _isDark, _useRoundedButtons);
+                ThemeHelper.ApplyTheme(dlg, _isDark, _useRoundedButtons);
+                dlg.ShowDialog(this);
+            }
         }
 
         // -------------------- 主題、語言與圓角 --------------------
@@ -695,40 +872,31 @@ namespace CUT
         private void SetThemeMode(AppThemeMode mode)
         {
             _themeMode = mode;
+            _isDark = ThemeHelper.ResolveIsDark(mode);
             AppSettings.Theme = mode;
             AppSettings.Save();
-            ApplyTheme();
+            ApplyCurrentTheme();
             AppendLog(Lang.F("log.themeChanged", GetThemeDisplayName(mode)));
         }
 
-        private static string GetThemeDisplayName(AppThemeMode mode)
+        private string GetThemeDisplayName(AppThemeMode mode)
         {
             if (mode == AppThemeMode.Dark) return Lang.T("menu.theme.dark");
             if (mode == AppThemeMode.Light) return Lang.T("menu.theme.light");
-            return Lang.T("menu.theme.system");
+            return Lang.T("menu.theme.system") + " (" + (_isDark ? Lang.T("menu.theme.dark") : Lang.T("menu.theme.light")) + ")";
         }
 
-        private void ApplyTheme()
+        private void ApplyCurrentTheme()
         {
-            _isDark = ThemeHelper.ResolveIsDark(_themeMode);
-
             miThemeSystem.Checked = (_themeMode == AppThemeMode.System);
             miThemeLight.Checked = (_themeMode == AppThemeMode.Light);
             miThemeDark.Checked = (_themeMode == AppThemeMode.Dark);
+            miToggleRounded.Checked = _useRoundedButtons;
+            miToggleAutoUpdate.Checked = AppSettings.AutoCheckUpdate;
 
-            ThemeHelper.ApplyToForm(this, _isDark, false);
-            ThemeHelper.ApplyToContextMenu(cmsCopies, _isDark);
-            ThemeHelper.ApplyToContextMenu(cmsCerts, _isDark);
-
-            UpdateTemplateBannerColor();
-        }
-
-        private void UpdateTemplateBannerColor()
-        {
-            if (lblTemplateState == null) return;
-            lblTemplateState.ForeColor = File.Exists(AppPaths.TemplatePath)
-                ? ThemeHelper.TemplateOkColor(_isDark)
-                : ThemeHelper.TemplateErrColor(_isDark);
+            ThemeHelper.ApplyTheme(this, _isDark, _useRoundedButtons);
+            ThemeHelper.ApplyMenuTheme(cmsCopies, _isDark);
+            ThemeHelper.ApplyMenuTheme(cmsCerts, _isDark);
         }
 
         private void ApplyLanguage()
@@ -746,6 +914,7 @@ namespace CUT
             miManageLaunchLatest.Text = Lang.T("menu.manage.launchLatest");
             miManageRefresh.Text = Lang.T("menu.manage.refresh");
             miToggleRounded.Text = Lang.T("menu.manage.roundedButtons");
+            miToggleAutoUpdate.Text = Lang.T("menu.manage.autoCheckUpdate");
             miToggleHidden.Text = Lang.T("menu.manage.hideWorkDir");
             miManageHideCore.Text = Lang.T("menu.manage.hideCoreFiles");
 
@@ -763,6 +932,7 @@ namespace CUT
             miThemeDark.Text = Lang.T("menu.theme.dark");
 
             miAbout.Text = Lang.T("menu.about");
+            miAboutCheckUpdate.Text = Lang.T("menu.about.checkUpdate");
             miAboutSoftware.Text = Lang.T("menu.about.software");
             miAboutSystem.Text = Lang.T("menu.about.system");
 
@@ -823,6 +993,8 @@ namespace CUT
 
             lblStatusMsg.ToolTipText = Lang.T("status.logTooltip");
             lblStatusMsg.Text = Lang.T("status.ready");
+
+            tabControl.Invalidate();
         }
 
         private void RebuildLanguageMenu()
@@ -852,6 +1024,7 @@ namespace CUT
             miLang.DropDownItems.Add(new ToolStripSeparator());
             miLang.DropDownItems.Add(Lang.T("menu.lang.exportTemplate"), null, (s, e) => ExportLanguageTemplateInteractive());
             miLang.DropDownItems.Add(Lang.T("menu.lang.openDir"), null, (s, e) => OpenFolder(AppPaths.LangDir));
+            ThemeHelper.ApplyMenuTheme(menuStrip, _isDark);
         }
 
         private void ExportLanguageTemplateInteractive()
@@ -886,23 +1059,8 @@ namespace CUT
             _useRoundedButtons = !_useRoundedButtons;
             AppSettings.RoundedButtons = _useRoundedButtons;
             AppSettings.Save();
-            ApplyRoundedButtonStyle(_useRoundedButtons);
+            ApplyCurrentTheme();
             AppendLog(Lang.F("log.roundedChanged", _useRoundedButtons ? Lang.T("sys.on") : Lang.T("sys.off")));
-        }
-
-        private void ApplyRoundedButtonStyle(bool rounded)
-        {
-            miToggleRounded.Checked = rounded;
-            ApplyRoundedRecursive(this, rounded);
-        }
-
-        private static void ApplyRoundedRecursive(Control parent, bool rounded)
-        {
-            foreach (Control ctrl in parent.Controls)
-            {
-                if (ctrl is FlatRoundedButton btn) btn.Rounded = rounded;
-                if (ctrl.HasChildren) ApplyRoundedRecursive(ctrl, rounded);
-            }
         }
 
         private void WriteStartupLog()
@@ -926,10 +1084,15 @@ namespace CUT
                 lblStatusMsg.Text = Lang.F("status.readyWithTool", toolSource);
         }
 
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            DisposePreviewImage();
+            base.OnFormClosing(e);
+        }
+
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
-            SystemEvents.UserPreferenceChanged -= SystemEvents_UserPreferenceChanged;
-            DisposePreviewImage();
+            SystemEvents.UserPreferenceChanged -= OnSystemPreferenceChanged;
             base.OnFormClosed(e);
             if (_subIcon != null && !ReferenceEquals(_subIcon, _mainIcon)) _subIcon.Dispose();
             if (_mainIcon != null) _mainIcon.Dispose();
@@ -944,9 +1107,6 @@ namespace CUT
             public ModernLinkLabel()
             {
                 AutoSize = true;
-                LinkColor = Color.FromArgb(0, 102, 204);
-                ActiveLinkColor = Color.FromArgb(0, 72, 150);
-                VisitedLinkColor = Color.FromArgb(0, 102, 204);
                 LinkBehavior = LinkBehavior.HoverUnderline;
                 Cursor = NativeCursors.Hand;
             }
@@ -979,6 +1139,7 @@ namespace CUT
         {
             using (Form dlg = new Form())
             {
+                dlg.Tag = "surface";
                 dlg.Text = Lang.T("about.sw.title");
                 dlg.FormBorderStyle = FormBorderStyle.FixedSingle;
                 dlg.ShowIcon = true;
@@ -994,10 +1155,10 @@ namespace CUT
                 {
                     Text = Lang.T("about.sw.header"),
                     Font = new Font("Microsoft JhengHei UI", 12F, FontStyle.Bold),
+                    Tag = "title",
                     Location = new Point(20, 18),
                     AutoSize = true,
                     UseMnemonic = false,
-                    Tag = "accent",
                     MaximumSize = new Size(contentWidth, 0)
                 };
                 dlg.Controls.Add(lblTitle);
@@ -1005,9 +1166,9 @@ namespace CUT
                 Label lblVer = new Label
                 {
                     Text = Lang.F("about.sw.ver", AppPaths.AppVersion),
+                    Tag = "muted",
                     Location = new Point(20, 48),
-                    AutoSize = true,
-                    Tag = "muted"
+                    AutoSize = true
                 };
                 dlg.Controls.Add(lblVer);
 
@@ -1019,10 +1180,10 @@ namespace CUT
                 Label lblAuthor = new Label
                 {
                     Text = byText,
+                    Tag = "author",
                     Font = new Font("Microsoft JhengHei UI", 9.5F, FontStyle.Bold),
                     Location = new Point(20, 70),
-                    AutoSize = true,
-                    Tag = "author"
+                    AutoSize = true
                 };
                 dlg.Controls.Add(lblAuthor);
                 dlg.PerformLayout();
@@ -1045,36 +1206,18 @@ namespace CUT
                 dlg.Controls.Add(divBottom);
 
                 int linkTop = divBottom.Bottom + 12;
-                Label lblGithub = new Label
-                {
-                    Text = "GitHub：",
-                    Location = new Point(20, linkTop),
-                    AutoSize = true
-                };
-                Label lblYoutube = new Label
-                {
-                    Text = "YouTube：",
-                    Location = new Point(20, linkTop + 26),
-                    AutoSize = true
-                };
+                Label lblGithub = new Label { Text = "GitHub：", Location = new Point(20, linkTop), AutoSize = true };
+                Label lblYoutube = new Label { Text = "YouTube：", Location = new Point(20, linkTop + 26), AutoSize = true };
                 dlg.Controls.Add(lblGithub);
                 dlg.Controls.Add(lblYoutube);
                 dlg.PerformLayout();
 
                 int urlX = Math.Max(lblGithub.Right, lblYoutube.Right) + 6;
 
-                ModernLinkLabel lnkGithub = new ModernLinkLabel
-                {
-                    Text = AppPaths.GitHubUrl,
-                    Location = new Point(urlX, linkTop)
-                };
+                ModernLinkLabel lnkGithub = new ModernLinkLabel { Text = AppPaths.GitHubUrl, Location = new Point(urlX, linkTop) };
                 lnkGithub.LinkClicked += (s, e) => OpenUrl(AppPaths.GitHubUrl, dlg);
 
-                ModernLinkLabel lnkYoutube = new ModernLinkLabel
-                {
-                    Text = AppPaths.YouTubeUrl,
-                    Location = new Point(urlX, linkTop + 26)
-                };
+                ModernLinkLabel lnkYoutube = new ModernLinkLabel { Text = AppPaths.YouTubeUrl, Location = new Point(urlX, linkTop + 26) };
                 lnkYoutube.LinkClicked += (s, e) => OpenUrl(AppPaths.YouTubeUrl, dlg);
 
                 dlg.Controls.Add(lnkGithub);
@@ -1082,13 +1225,18 @@ namespace CUT
                 dlg.PerformLayout();
 
                 int btnY = lnkYoutube.Bottom + 16;
+                FlatRoundedButton btnUpd = CreateButton(Lang.T("upd.title"), 20, btnY, 120, 32, ButtonTheme.White);
+                btnUpd.Click += (s, e) => { dlg.Close(); CheckForUpdatesAsync(false); };
+                dlg.Controls.Add(btnUpd);
+
                 FlatRoundedButton btnOk = CreateButton(Lang.T("btn.ok"), 20 + contentWidth - 88, btnY, 88, 32, ButtonTheme.Primary);
                 btnOk.DialogResult = DialogResult.OK;
                 dlg.Controls.Add(btnOk);
 
                 dlg.ClientSize = new Size(480, btnOk.Bottom + 16);
                 dlg.AcceptButton = btnOk;
-                ThemeHelper.ApplyToForm(dlg, _isDark, true);
+                dlg.Shown += (s, e) => ThemeHelper.ApplyTheme(dlg, _isDark, _useRoundedButtons);
+                ThemeHelper.ApplyTheme(dlg, _isDark, _useRoundedButtons);
                 dlg.ShowDialog(this);
             }
         }
@@ -1107,8 +1255,8 @@ namespace CUT
             sb.AppendLine(Lang.T("sys.net") + "\t" + OsDetector.GetInstalledNetFrameworkLabel());
             sb.AppendLine(Lang.T("sys.admin") + "\t" + (ProcessRunner.IsAdministrator() ? Lang.T("sys.yesAdmin") : Lang.T("sys.noAdminNormal")));
             sb.AppendLine(Lang.T("sys.workDir") + "\t" + AppPaths.WorkDir + " " + (WorkspaceHelper.IsDirectoryHidden(AppPaths.WorkDir) ? Lang.T("sys.hidden") : Lang.T("sys.visible")));
-            sb.AppendLine(Lang.T("sys.rounded") + "\t" + (_useRoundedButtons ? Lang.T("sys.on") : Lang.T("sys.off")));
             sb.AppendLine(Lang.T("sys.theme") + "\t" + GetThemeDisplayName(_themeMode));
+            sb.AppendLine(Lang.T("sys.rounded") + "\t" + (_useRoundedButtons ? Lang.T("sys.on") : Lang.T("sys.off")));
             sb.AppendLine(Lang.T("sys.lang") + "\t" + Lang.CurrentCode);
             sb.AppendLine(Lang.T("sys.w10Tool") + "\t" + (hasW10 ? Lang.F("sys.toolReady", "signtool_w10.exe") : Lang.T("sys.toolMissing")));
             sb.AppendLine(Lang.T("sys.w11Tool") + "\t" + (hasW11 ? Lang.F("sys.toolReady", "signtool_w11.exe") : Lang.T("sys.toolMissing")));
@@ -1118,6 +1266,7 @@ namespace CUT
 
             using (Form dlg = new Form())
             {
+                dlg.Tag = "surface";
                 dlg.ShowIcon = true;
                 if (_subIcon != null) dlg.Icon = _subIcon;
                 dlg.Text = Lang.T("about.sys.title");
@@ -1125,7 +1274,7 @@ namespace CUT
                 dlg.MaximizeBox = true;
                 dlg.MinimizeBox = false;
                 dlg.StartPosition = FormStartPosition.CenterParent;
-                dlg.ClientSize = new Size(520, 344);
+                dlg.ClientSize = new Size(520, 356);
                 dlg.MinimumSize = dlg.Size;
                 dlg.Font = this.Font;
 
@@ -1133,31 +1282,35 @@ namespace CUT
                 {
                     Text = Lang.T("about.sys.header"),
                     Font = new Font("Microsoft JhengHei UI", 11F, FontStyle.Bold),
+                    Tag = "title",
                     Location = new Point(18, 14),
                     Size = new Size(480, 24),
                     UseMnemonic = false,
-                    Tag = "accent",
                     Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
                 };
 
-                TextBox txtInfo = new TextBox
+                ThemedTextBox txtInfo = new ThemedTextBox
                 {
                     Multiline = true,
                     ReadOnly = true,
                     ScrollBars = ScrollBars.Both,
                     WordWrap = false,
-                    BorderStyle = BorderStyle.FixedSingle,
+                    Tag = "readonlyBox",
                     Location = new Point(18, 46),
-                    Size = new Size(484, 240),
+                    Size = new Size(484, 252),
                     Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right,
                     Text = sb.ToString(),
                     SelectionStart = 0,
                     SelectionLength = 0
                 };
 
-                dlg.Shown += (s, e) => SendMessage(txtInfo.Handle, EM_SETTABSTOPS, new IntPtr(1), new[] { 78 });
+                dlg.Shown += (s, e) =>
+                {
+                    ThemeHelper.ApplyTheme(dlg, _isDark, _useRoundedButtons);
+                    SendMessage(txtInfo.Handle, EM_SETTABSTOPS, new IntPtr(1), new[] { 78 });
+                };
 
-                FlatRoundedButton btnCopy = CreateButton(Lang.T("btn.copyInfo"), 18, 298, 98, 32, ButtonTheme.White);
+                FlatRoundedButton btnCopy = CreateButton(Lang.T("btn.copyInfo"), 18, 310, 98, 32, ButtonTheme.White);
                 btnCopy.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
                 btnCopy.Click += (s, e) =>
                 {
@@ -1165,13 +1318,13 @@ namespace CUT
                     MessageBox.Show(dlg, Lang.T("dlg.infoCopied"), Lang.T("dlg.tip"), MessageBoxButtons.OK, MessageBoxIcon.Information);
                 };
 
-                FlatRoundedButton btnClose = CreateButton(Lang.T("btn.close"), 414, 298, 88, 32, ButtonTheme.Primary);
+                FlatRoundedButton btnClose = CreateButton(Lang.T("btn.close"), 414, 310, 88, 32, ButtonTheme.Primary);
                 btnClose.Anchor = AnchorStyles.Bottom | AnchorStyles.Right;
                 btnClose.DialogResult = DialogResult.OK;
 
                 dlg.Controls.AddRange(new Control[] { lblTitle, txtInfo, btnCopy, btnClose });
                 dlg.AcceptButton = btnClose;
-                ThemeHelper.ApplyToForm(dlg, _isDark, true);
+                ThemeHelper.ApplyTheme(dlg, _isDark, _useRoundedButtons);
                 dlg.ShowDialog(this);
             }
         }
@@ -1224,16 +1377,20 @@ namespace CUT
                 return;
             }
 
+            ThemePalette p = ThemeHelper.Palette(_isDark);
             if (File.Exists(AppPaths.TemplatePath))
             {
                 long kb = Math.Max(1, (new FileInfo(AppPaths.TemplatePath).Length + 1023) / 1024);
                 lblTemplateState.Text = Lang.F("tpl.ready", kb);
+                lblTemplateState.Tag = "success";
+                lblTemplateState.ForeColor = p.SuccessText;
             }
             else
             {
                 lblTemplateState.Text = Lang.F("tpl.missing", AppPaths.TemplatePath);
+                lblTemplateState.Tag = "danger";
+                lblTemplateState.ForeColor = p.DangerText;
             }
-            UpdateTemplateBannerColor();
 
             string foundTool = WorkspaceHelper.FindSignTool(_osInfo, out string toolSource);
             string nextName = Path.GetFileName(WorkspaceHelper.GetNextCopyPath());
@@ -1241,6 +1398,7 @@ namespace CUT
 
             miToggleHidden.Checked = WorkspaceHelper.IsDirectoryHidden(AppPaths.WorkDir);
             miToggleRounded.Checked = _useRoundedButtons;
+            miToggleAutoUpdate.Checked = AppSettings.AutoCheckUpdate;
 
             List<string> copies = WorkspaceHelper.GetGeneratedCopyFiles();
             lvCopies.BeginUpdate();
@@ -1262,6 +1420,7 @@ namespace CUT
                 catch { }
             }
             lvCopies.EndUpdate();
+            lvCopies.FitLastColumn();
             lblStatusCopies.Text = Lang.F("status.copies", copies.Count);
 
             lvCerts.BeginUpdate();
@@ -1292,6 +1451,7 @@ namespace CUT
                 }
             }
             lvCerts.EndUpdate();
+            lvCerts.FitLastColumn();
         }
 
         // -------------------- 副本與憑證右鍵操作 --------------------
@@ -1303,14 +1463,8 @@ namespace CUT
                 AppendLog(Lang.F("log.fileNotFound", filePath));
                 return;
             }
-            try
-            {
-                Process.Start("explorer.exe", "/select,\"" + filePath + "\"");
-            }
-            catch (Exception ex)
-            {
-                AppendLog(Lang.F("log.openDirErr", ex.Message));
-            }
+            try { Process.Start("explorer.exe", "/select,\"" + filePath + "\""); }
+            catch (Exception ex) { AppendLog(Lang.F("log.openDirErr", ex.Message)); }
         }
 
         private void OpenSelectedCopyLocation()
@@ -1334,14 +1488,8 @@ namespace CUT
                 AppendLog(Lang.F("log.fileNotFound", cerPath));
                 return;
             }
-            try
-            {
-                Process.Start(new ProcessStartInfo { FileName = cerPath, UseShellExecute = true });
-            }
-            catch (Exception ex)
-            {
-                AppendLog(Lang.F("log.openCertErr", ex.Message));
-            }
+            try { Process.Start(new ProcessStartInfo { FileName = cerPath, UseShellExecute = true }); }
+            catch (Exception ex) { AppendLog(Lang.F("log.openCertErr", ex.Message)); }
         }
 
         private static string ExtractCnFromSubject(string subject)
@@ -1384,9 +1532,7 @@ namespace CUT
             try
             {
                 using (Icon ico = Icon.ExtractAssociatedIcon(exePath))
-                {
                     return ico != null ? ico.ToBitmap() : null;
-                }
             }
             catch { return null; }
         }
@@ -1404,9 +1550,7 @@ namespace CUT
                 byte[] raw = File.ReadAllBytes(path);
                 using (MemoryStream ms = new MemoryStream(raw))
                 using (Image img = Image.FromStream(ms))
-                {
                     return PeResourceHelper.RenderFitSquareBitmap(img, 64);
-                }
             }
             catch { return null; }
         }
@@ -1447,6 +1591,7 @@ namespace CUT
 
             using (Form dlg = new Form())
             {
+                dlg.Tag = "surface";
                 dlg.Text = Lang.T("edit.title");
                 dlg.FormBorderStyle = FormBorderStyle.FixedSingle;
                 dlg.ShowIcon = true;
@@ -1461,19 +1606,19 @@ namespace CUT
                 {
                     Text = Lang.F("edit.target", copyName),
                     Font = new Font("Microsoft JhengHei UI", 10F, FontStyle.Bold),
+                    Tag = "title",
                     Location = new Point(18, 14),
                     Size = new Size(476, 22),
-                    UseMnemonic = false,
-                    Tag = "accent"
+                    UseMnemonic = false
                 };
 
                 Panel div1 = CreateDivider(18, 42, 476);
 
                 Label lblEditDesc = new Label { Text = Lang.T("lbl.desc"), Location = new Point(18, 56), Size = new Size(108, 22), TextAlign = ContentAlignment.MiddleLeft };
-                TextBox txtEditDesc = new TextBox { Text = curDesc, Location = new Point(130, 54), Size = new Size(276, 25) };
+                ThemedTextBox txtEditDesc = new ThemedTextBox { Text = curDesc, Location = new Point(130, 54), Size = new Size(276, 25) };
 
                 Label lblEditIcon = new Label { Text = Lang.T("lbl.icon"), Location = new Point(18, 90), Size = new Size(108, 22), TextAlign = ContentAlignment.MiddleLeft };
-                TextBox txtEditIcon = new TextBox { Location = new Point(130, 88), Size = new Size(144, 25) };
+                ThemedTextBox txtEditIcon = new ThemedTextBox { Location = new Point(130, 88), Size = new Size(144, 25) };
 
                 FlatRoundedButton btnPick = CreateButton(Lang.T("btn.browse"), 278, 87, 70, 27, ButtonTheme.White);
                 FlatRoundedButton btnClr = CreateButton(Lang.T("btn.clear"), 352, 87, 54, 27, ButtonTheme.White);
@@ -1481,19 +1626,17 @@ namespace CUT
                 Label lblHint = new Label
                 {
                     Text = Lang.T("edit.iconHint"),
+                    Tag = "muted",
                     Font = new Font("Microsoft JhengHei UI", 8.25F),
                     Location = new Point(130, 117),
                     Size = new Size(278, 18),
-                    UseMnemonic = false,
-                    Tag = "muted"
+                    UseMnemonic = false
                 };
 
-                PictureBox picEdit = new PictureBox
+                ThemedPictureBox picEdit = new ThemedPictureBox
                 {
                     Location = new Point(418, 54),
-                    Size = new Size(76, 76),
-                    BorderStyle = BorderStyle.FixedSingle,
-                    SizeMode = PictureBoxSizeMode.Zoom
+                    Size = new Size(76, 76)
                 };
 
                 Action<Image> setEditPreview = img =>
@@ -1524,7 +1667,7 @@ namespace CUT
 
                 Panel div2 = CreateDivider(18, 144, 476);
 
-                CheckBox chkResign = new CheckBox
+                ThemedCheckBox chkResign = new ThemedCheckBox
                 {
                     Text = Lang.T("edit.resign"),
                     Location = new Point(18, 154),
@@ -1534,11 +1677,10 @@ namespace CUT
                 };
 
                 Label lblCertSel = new Label { Text = Lang.T("edit.certSelect"), Location = new Point(18, 184), Size = new Size(108, 22), TextAlign = ContentAlignment.MiddleLeft };
-                ComboBox cboPfx = new ComboBox
+                ThemedComboBox cboPfx = new ThemedComboBox
                 {
                     Location = new Point(130, 182),
-                    Size = new Size(364, 25),
-                    DropDownStyle = ComboBoxStyle.DropDownList
+                    Size = new Size(364, 25)
                 };
                 if (pfxFiles.Length > 0)
                 {
@@ -1559,14 +1701,14 @@ namespace CUT
                 }
 
                 Label lblEditPwd = new Label { Text = Lang.T("lbl.certPwd"), Location = new Point(18, 214), Size = new Size(108, 22), TextAlign = ContentAlignment.MiddleLeft };
-                TextBox txtEditPwd = new TextBox
+                ThemedTextBox txtEditPwd = new ThemedTextBox
                 {
                     Text = txtCertPwd.Text,
                     PasswordChar = '●',
                     Location = new Point(130, 212),
                     Size = new Size(276, 25)
                 };
-                CheckBox chkEditShow = new CheckBox
+                ThemedCheckBox chkEditShow = new ThemedCheckBox
                 {
                     Text = Lang.T("chk.showPwd"),
                     Location = new Point(414, 214),
@@ -1628,7 +1770,8 @@ namespace CUT
                 });
                 dlg.AcceptButton = btnSave;
                 dlg.CancelButton = btnCancel;
-                ThemeHelper.ApplyToForm(dlg, _isDark, true);
+                dlg.Shown += (s, e) => ThemeHelper.ApplyTheme(dlg, _isDark, _useRoundedButtons);
+                ThemeHelper.ApplyTheme(dlg, _isDark, _useRoundedButtons);
 
                 if (dlg.ShowDialog(this) != DialogResult.OK) return;
             }
