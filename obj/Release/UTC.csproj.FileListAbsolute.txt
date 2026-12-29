@@ -1,9 +1,0 @@
-E:\VB\UTC\UTC\bin\Release\CUT.exe.config
-E:\VB\UTC\UTC\bin\Release\CUT.exe
-E:\VB\UTC\UTC\bin\Release\CUT.pdb
-E:\VB\UTC\UTC\obj\Release\UTC.csproj.AssemblyReference.cache
-E:\VB\UTC\UTC\obj\Release\CUT.Properties.Resources.resources
-E:\VB\UTC\UTC\obj\Release\UTC.csproj.GenerateResource.cache
-E:\VB\UTC\UTC\obj\Release\UTC.csproj.CoreCompileInputs.cache
-E:\VB\UTC\UTC\obj\Release\CUT.exe
-E:\VB\UTC\UTC\obj\Release\CUT.pdb
